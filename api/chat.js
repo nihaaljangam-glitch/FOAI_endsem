@@ -11,38 +11,63 @@ export default async function handler(req, res) {
   }
 
   const { inputs, parameters } = req.body;
-  const geminiKey = process.env.GOOGLE_API_KEY || "AIzaSyCZnsplkpuGzqGM4jYrelesYr7462DBLjw";
+  // Use OpenRouter for best reliability
+  const openRouterKey = process.env.OPENROUTER_API_KEY;
 
   try {
-    // Using Gemini 1.5 Flash via REST API
-    const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${geminiKey}`;
-    
-    const geminiResponse = await fetch(geminiUrl, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        contents: [{
-          parts: [{ text: inputs }]
-        }],
-        generationConfig: {
+    const orResponse = await fetch(
+      'https://openrouter.ai/api/v1/chat/completions',
+      {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${openRouterKey}`,
+          'Content-Type': 'application/json',
+          'HTTP-Referer': 'https://iss-dashboard-ten.vercel.app',
+          'X-Title': 'ISS Dashboard',
+        },
+        body: JSON.stringify({
+          model: 'mistralai/mistral-7b-instruct', // Standard stable model
+          messages: [
+            { role: 'user', content: inputs }
+          ],
           temperature: parameters?.temperature || 0.3,
-          maxOutputTokens: 500,
-        }
-      })
-    });
+        }),
+      }
+    );
 
-    if (geminiResponse.ok) {
-      const data = await geminiResponse.json();
-      const content = data.candidates?.[0]?.content?.parts?.[0]?.text || "No response from AI";
+    if (orResponse.ok) {
+      const data = await orResponse.json();
+      const content = data.choices[0]?.message?.content || "No response from AI";
       // Return in HF format for frontend compatibility
       return res.status(200).json([{ generated_text: content }]);
     }
     
-    const errText = await geminiResponse.text();
-    console.error('Gemini error:', geminiResponse.status, errText);
-    return res.status(geminiResponse.status).json({ error: 'Gemini failed', details: errText });
+    const errText = await orResponse.text();
+    console.error('OpenRouter error:', orResponse.status, errText);
+    
+    // Final fallback to a very common model if first one fails
+    const fallbackResponse = await fetch(
+      'https://openrouter.ai/api/v1/chat/completions',
+      {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${openRouterKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          model: 'google/gemma-2-9b-it', 
+          messages: [{ role: 'user', content: inputs }],
+        }),
+      }
+    );
+
+    if (fallbackResponse.ok) {
+      const data = await fallbackResponse.json();
+      const content = data.choices[0]?.message?.content || "No response from AI";
+      return res.status(200).json([{ generated_text: content }]);
+    }
+
+    return res.status(orResponse.status).json({ error: 'AI providers failed', details: errText });
   } catch (e) {
     return res.status(500).json({ error: 'AI processing failed', message: e.message });
   }
