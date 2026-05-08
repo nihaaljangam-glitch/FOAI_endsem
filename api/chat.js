@@ -11,68 +11,39 @@ export default async function handler(req, res) {
   }
 
   const { inputs, parameters } = req.body;
-  const hfToken = process.env.VITE_AI_TOKEN || process.env.AI_TOKEN;
-  const openRouterKey = process.env.OPENROUTER_API_KEY;
+  const geminiKey = process.env.GOOGLE_API_KEY || "AIzaSyCZnsplkpuGzqGM4jYrelesYr7462DBLjw";
 
-  // Try Hugging Face first
-  if (hfToken) {
-    try {
-      const hfResponse = await fetch(
-        'https://api-inference.huggingface.co/models/mistralai/Mistral-7B-Instruct-v0.2',
-        {
-          method: 'POST',
-          headers: {
-            'Authorization': `Bearer ${hfToken}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({ inputs, parameters }),
-        }
-      );
-
-      if (hfResponse.ok) {
-        const data = await hfResponse.json();
-        return res.status(200).json(data);
-      }
-      
-      console.error('HF API error:', hfResponse.status, await hfResponse.text());
-    } catch (e) {
-      console.error('HF Fetch error:', e.message);
-    }
-  }
-
-  // Fallback to OpenRouter
   try {
-    const orResponse = await fetch(
-      'https://openrouter.ai/api/v1/chat/completions',
-      {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${openRouterKey}`,
-          'Content-Type': 'application/json',
-          'HTTP-Referer': 'https://iss-dashboard-ten.vercel.app',
-          'X-Title': 'ISS Dashboard',
-        },
-        body: JSON.stringify({
-          model: 'google/gemma-2-9b-it:free',
-          messages: [
-            { role: 'user', content: inputs }
-          ],
+    // Using Gemini 1.5 Flash via REST API
+    const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${geminiKey}`;
+    
+    const geminiResponse = await fetch(geminiUrl, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        contents: [{
+          parts: [{ text: inputs }]
+        }],
+        generationConfig: {
           temperature: parameters?.temperature || 0.3,
-        }),
-      }
-    );
+          maxOutputTokens: 500,
+        }
+      })
+    });
 
-    if (orResponse.ok) {
-      const data = await orResponse.json();
-      const content = data.choices[0]?.message?.content || "No response from AI";
+    if (geminiResponse.ok) {
+      const data = await geminiResponse.json();
+      const content = data.candidates?.[0]?.content?.parts?.[0]?.text || "No response from AI";
       // Return in HF format for frontend compatibility
       return res.status(200).json([{ generated_text: content }]);
     }
     
-    const errText = await orResponse.text();
-    console.error('OpenRouter error:', orResponse.status, errText);
-    return res.status(orResponse.status).json({ error: 'OpenRouter failed', details: errText });
+    const errText = await geminiResponse.text();
+    console.error('Gemini error:', geminiResponse.status, errText);
+    return res.status(geminiResponse.status).json({ error: 'Gemini failed', details: errText });
   } catch (e) {
-    return res.status(500).json({ error: 'All AI providers failed', message: e.message });
+    return res.status(500).json({ error: 'AI processing failed', message: e.message });
   }
 }
